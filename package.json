@@ -188,9 +188,9 @@
     "c8": "^9.1.0",
     "expect": "^30.2.0",
     "fast-glob": "^3.2.11",
-    "playwright-core": "^1.58.2",
+    "playwright-core": "^1.66.0",
     "pretty-format": "^30.2.0",
-    "puppeteer-core": "^24.37.2",
+    "puppeteer-core": "^26.1.0",
     "tsx": "^4.21.0"
   },
   "devDependencies": {
