@@ -201,7 +201,7 @@ jobs:
 
     strategy:
       matrix:
-        servo-version: [0.1.0]
+        servo-version: [0.9.0, 0.1.0]
 
     steps:
       - uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29
