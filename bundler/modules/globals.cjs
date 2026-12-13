@@ -166,6 +166,7 @@ if (process.env.EXODUS_TEST_PLATFORM === 'boa') {
 
 if (
   process.env.EXODUS_TEST_PLATFORM === 'hermes' ||
+  process.env.EXODUS_TEST_PLATFORM === 'd8' || // Broken in recent versions
   (process.env.EXODUS_TEST_IS_BAREBONE && !globalThis.clearTimeout)
 ) {
   // Ok, we have broken timers, let's hack them around
