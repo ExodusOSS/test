@@ -47,6 +47,7 @@
     "modules/jest-util.js",
     "modules/module.cjs",
     "modules/node-buffer.cjs",
+    "modules/timers-promises.cjs",
     "modules/tty.cjs",
     "modules/url.cjs",
     "modules/util.cjs",
