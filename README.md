@@ -194,6 +194,11 @@ Use `--engine` (or `EXODUS_TEST_ENGINE=`) to specify one of:
 
 - `--babel` — use babel loader (slower than `--esbuild`, makes sense if you have a special config)
 
+- `--rn` — build tests as React Native's Metro builds an app: imports resolved for the platform (`--rn=android`,
+  `ios` by default as in React Native's Jest preset), files transformed with the project's Babel config (else
+  Flow stripped and `.js` read as JSX), assets as asset registry modules (`*:bundle` engines only, e.g.
+  `hermes:bundle`; requires [`@preventive/rn`](https://npmjs.com/package/@preventive/rn))
+
 - `--coverage` — enable coverage, prints coverage output (varies by coverage engine)
 
 - `--coverage-engine c8` — use c8 coverage engine (default), also generates `./coverage/` dirs

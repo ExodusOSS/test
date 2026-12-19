@@ -92,6 +92,7 @@ function parseOptions() {
     jest: false,
     typescript: false,
     flow: false,
+    rn: false,
     esbuild: false,
     babel: false,
     coverage: getEnvFlag('EXODUS_TEST_COVERAGE'),
@@ -163,6 +164,9 @@ function parseOptions() {
         break
       case '--flow':
         options.flow = true
+        break
+      case '--rn': // the platform, e.g. --rn=android, ios by default as in React Native's Jest preset
+        options.rn = args[0] instanceof OptionValue ? String(args.shift()) : 'ios'
         break
       case '--esbuild':
         options.esbuild = args[0] instanceof OptionValue ? String(args.shift()) : '*'
@@ -302,6 +306,8 @@ if (['deno:pure', 'deno:test'].includes(options.engine)) setEnv('DENO_COMPAT', '
 
 assert(!options.devtools || isBrowserLike || !options.pure, engineFlagError('devtools'))
 assert(!options.throttle || options.browsers, engineFlagError('throttle-cpu'))
+assert(!options.rn || options.bundle, `${engineFlagError('rn')}, use a :bundle one`)
+assert(options.rn !== '', '--rn= takes a platform, e.g. --rn=android')
 
 const args = []
 
