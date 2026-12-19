@@ -77,11 +77,18 @@
     "flow-remove-types": "^2.299.0"
   },
   "peerDependencies": {
-    "crypto-browserify": "^3.12.1"
+    "crypto-browserify": "^3.12.1",
+    "@preventive/rn": ">=1.0.0-alpha.9"
   },
   "peerDependenciesMeta": {
     "crypto-browserify": {
       "optional": true
+    },
+    "@preventive/rn": {
+      "optional": true
     }
+  },
+  "devDependencies": {
+    "@preventive/rn": "1.0.0-alpha.9"
   }
 }

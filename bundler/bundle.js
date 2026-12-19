@@ -164,10 +164,51 @@ const loadPipeline = [
 
 const options = {}
 
-export const init = async ({ platform, jest, flow, target, jestConfig, outdir, entropySize }) => {
-  Object.assign(options, { platform, jest, flow, target, jestConfig, outdir, entropySize })
+// With --rn, @preventive/rn's Metro loader resolves imports for the platform as Metro does, and loads the
+// project's files as Metro's transformer does: its Babel config run, Flow stripped, JSX, assets as modules
+let metro
+const metroLoaders = new Map() // the esbuild loader of each file the Metro loader made
+// The tests and what they import, as Metro resolves it: test-bundler's own files, its aliases (test APIs, Node.js
+// polyfills) and what they import keep the usual resolution and loading, so the app's Babel config skips them
+const metroFiles = new Set()
+const viaMetro = (args) => {
+  const found = metro.resolve(args)
+  if (found && !found.namespace) metroFiles.add(found.path)
+  return found
+}
 
-  if (options.flow) {
+const loaderOf = (filepath) =>
+  metroLoaders.get(filepath) ?? extname(filepath).replace(/^\.[cm]?/, '')
+
+export const init = async ({
+  platform,
+  jest,
+  flow,
+  rn,
+  target,
+  jestConfig,
+  outdir,
+  entropySize,
+}) => {
+  Object.assign(options, { platform, jest, flow, rn, target, jestConfig, outdir, entropySize })
+
+  if (options.rn) {
+    let createMetroLoader
+    try {
+      ;({ createMetroLoader } = await import('@preventive/rn/metro-loader.js'))
+    } catch (cause) {
+      if (cause.code !== 'ERR_MODULE_NOT_FOUND') throw cause
+      throw new Error('--rn requires @preventive/rn to be installed', { cause })
+    }
+
+    // A dev build, as React Native's Jest preset sets __DEV__; options.rn is the platform, e.g. ios
+    metro = createMetroLoader({
+      projectRoot: process.cwd(),
+      platform: options.rn,
+      esbuild,
+      dev: true,
+    })
+  } else if (options.flow) {
     const { default: flowRemoveTypes } = await import('flow-remove-types')
     loadPipeline.unshift((source) => flowRemoveTypes(source, { pretty: true }).toString())
   }
@@ -175,13 +216,14 @@ export const init = async ({ platform, jest, flow, target, jestConfig, outdir, e
   if (options.platform === 'hermes') {
     const babel = await import('./babel-worker.cjs')
     loadPipeline.push(async (source, filepath) => {
-      const loader = extname(filepath).replace(/^\.[cm]?/, '')
+      const loader = loaderOf(filepath)
       assert(['js', 'ts', 'jsx', 'tsx'].includes(loader))
       try {
         const { code, warnings } = await esbuild.transform(source, {
           sourcemap: 'inline',
           sourcefile: filepath,
           loader,
+          tsconfigRaw: metro?.tsconfigRaw,
           supported: {
             'class-field': false,
             'class-private-accessor': false,
@@ -245,10 +287,10 @@ const getPackageFiles = async (dir) => {
 }
 
 const loadCache = new Map()
-const loadSourceFileBase = async (filepath) => {
+const loadSourceFileBase = async (filepath, read) => {
   if (!loadCache.has(filepath)) {
     const load = async () => {
-      let contents = await readFile(filepath.replace(cjsMockRegex, ''), 'utf8')
+      let contents = await (read ? read() : readFile(filepath.replace(cjsMockRegex, ''), 'utf8'))
       for (const transform of loadPipeline) contents = await transform(contents, filepath)
       return contents
     }
@@ -263,10 +305,12 @@ export const build = async (...files) => {
   const envOverride = { FORCE_COLOR: '0', NO_COLOR: '1' }
   const getEnv = (key) => (Object.hasOwn(envOverride, key) ? envOverride[key] : process.env[key]) // We know key is safe as it comes from regex below
   const specificLoadPipeline = [
-    (src) => src.replace(/\b(?:process\.env\.([A-Z0-9_]+))\b/gu, (_, x) => stringify(getEnv(x))),
+    // Not a property of another object, e.g. global.process.env.NODE_ENV in react-native's setUpGlobals.js
+    (src) =>
+      src.replace(/(?<![.$])\bprocess\.env\.([A-Z0-9_]+)\b/gu, (_, x) => stringify(getEnv(x))),
   ]
-  const loadSourceFile = async (filepath) => {
-    let contents = await loadSourceFileBase(filepath)
+  const loadSourceFile = async (filepath, read) => {
+    let contents = await loadSourceFileBase(filepath, read)
     for (const transform of specificLoadPipeline) contents = await transform(contents, filepath)
     return contents
   }
@@ -321,6 +365,7 @@ export const build = async (...files) => {
   })
 
   for (const file of files) importFile(file)
+  if (metro) for (const file of files) viaMetro({ path: resolve(file), kind: 'entry-point' })
 
   const filename = files.length === 1 ? `${files[0]}-${uuid().slice(0, 8)}` : `bundle-${uuid()}`
   const outfile = `${join(options.outdir, filename)}.js`
@@ -577,10 +622,15 @@ export const build = async (...files) => {
         name: 'exodus-test.bundle',
         setup({ onResolve, onLoad, resolve: esbuildResolve }) {
           onResolve(
-            { filter: process.env.EXODUS_TEST_IS_BAREBONE ? /./ : cjsMockRegex, namespace: 'file' },
+            {
+              filter: process.env.EXODUS_TEST_IS_BAREBONE || metro ? /./ : cjsMockRegex,
+              namespace: 'file',
+            },
             async (args) => {
               let { path, ...opts } = args
               if (shouldInstallMocks && cjsMockRegex.test(path)) return { path, namespace: 'file' }
+
+              if (metro && metroFiles.has(args.importer) && !isAliased(path)) return viaMetro(args)
 
               // This whole hack is needed because of https://github.com/evanw/esbuild/issues/4427
               if (process.env.EXODUS_TEST_IS_BAREBONE) {
@@ -630,15 +680,28 @@ export const build = async (...files) => {
               }
             }
           )
+          if (metro) {
+            onResolve({ filter: /./, namespace: 'metro-asset' }, (args) => viaMetro(args))
+            onLoad({ filter: /./, namespace: 'metro-asset' }, (args) => metro.load(args))
+            onLoad({ filter: /./, namespace: 'metro-empty' }, (args) => metro.load(args))
+          }
+
           onLoad({ filter: /\.[cm]?[jt]sx?$/, namespace: 'file' }, async (args) => {
             let filepath = args.path
-            // Load .native versions where available (past onResolve)
-            if (process.env.EXODUS_TEST_IS_BAREBONE) {
+            if (metro && metroFiles.has(filepath)) {
+              const made = await metro.load(args)
+              if (made.errors) return made
+              metroLoaders.set(filepath, made.loader)
+              return { ...made, contents: await loadSourceFile(filepath, () => made.contents) }
+            }
+
+            // Load .native versions where available (past onResolve), unless Metro's resolution already did
+            if (process.env.EXODUS_TEST_IS_BAREBONE && !metro) {
               const maybeNative = filepath.replace(/(\.[cm]?[jt]sx?)$/u, '.native$1')
               if (existsSync(maybeNative)) filepath = maybeNative
             }
 
-            const loader = extname(filepath).replace(/^\.[cm]?/, '') // TODO: a flag to force jsx/tsx perhaps
+            const loader = loaderOf(filepath) // TODO: a flag to force jsx/tsx perhaps
             assert(['js', 'ts', 'jsx', 'tsx'].includes(loader))
 
             return { contents: await loadSourceFile(filepath), loader }
@@ -647,6 +710,8 @@ export const build = async (...files) => {
       },
     ],
   }
+  const isAliased = (path) =>
+    Object.keys(config.alias).some((k) => path === k || path.startsWith(`${k}/`))
 
   // eslint-disable-next-line unicorn/prefer-switch
   if (options.platform === 'hermes') {
@@ -690,7 +755,21 @@ export const build = async (...files) => {
           try {
             const arg = JSON.parse(raw[0] === "'" ? raw.replaceAll("'", '"') : raw) // fine because it doesn't have quotes or \
             const { alias } = config
-            const file = Object.hasOwn(alias, arg) ? alias[arg] : filepathRequire.resolve(arg) // throws when not resolved
+            // Resolved as the bundle resolves it, so that the id names the file bundled
+            const found =
+              metroFiles.has(filepath) && !isAliased(arg)
+                ? metro.resolve({
+                    path: arg,
+                    importer: filepath,
+                    namespace: 'file',
+                    kind: 'require-call',
+                  })
+                : null
+            const file = Object.hasOwn(alias, arg)
+              ? alias[arg]
+              : found && !found.namespace
+                ? metro.realPath(found.path)
+                : filepathRequire.resolve(arg) // throws when not resolved
             assert(existsSync(file), `File ${file} does not exist`)
             const builtin = stringify(Object.hasOwn(alias, arg) ? arg.replace(/^node:/, '') : null)
             const id = `bundle:${relative(cwd, file)}`
@@ -715,6 +794,14 @@ export const build = async (...files) => {
   if (!hasNodeApis) {
     config.define['process.cwd'] = 'EXODUS_TEST_PROCESS.cwd'
     config.define['process.exit'] = 'EXODUS_TEST_PROCESS.exit'
+  }
+
+  if (metro) {
+    config.define.__DEV__ = metro.define.__DEV__ // process.env.NODE_ENV stays the test run's, as in Jest
+    // No syntax the Babel config lowers, but let and const, as test-bundler's own files keep them
+    const lowered = Object.entries(await metro.supported()).filter(([k]) => k !== 'const-and-let')
+    Object.assign(config.supported, Object.fromEntries(lowered))
+    if (metro.tsconfigRaw) config.tsconfigRaw = metro.tsconfigRaw
   }
 
   let res = await buildWrap(config)

@@ -155,6 +155,10 @@ importers:
       util:
         specifier: ^0.12.5
         version: 0.12.5
+    devDependencies:
+      '@preventive/rn':
+        specifier: 1.0.0-alpha.9
+        version: 1.0.0-alpha.9(esbuild@0.27.3)(flow-remove-types@2.299.0)
     optionalDependencies:
       '@babel/core':
         specifier: ^7.0.0
@@ -962,6 +966,25 @@ packages:
   '@pkgr/core@0.1.1':
     resolution: {integrity: sha512-cq8o4cWH0ibXh9VGi5P20Tu9XF/0fFXl9EUinr9QfTM7a7p0oTA4iJRCQWppXR1Pg8dSM0UCItCkPwsk9qWWYA==, tarball: https://registry.npmjs.org/@pkgr/core/-/core-0.1.1.tgz}
     engines: {node: ^12.20.0 || ^14.18.0 || >=16.0.0}
+
+  '@preventive/rn@1.0.0-alpha.9':
+    resolution: {integrity: sha512-WlL23x0p4XmSusGSSR2GuhJSPBDcLkU5Lg3FMUbvrb/RyLyFBPqYJy4rULhHlOj9djA90Jl1MgkFmClgmnjRwg==, tarball: https://registry.npmjs.org/@preventive/rn/-/rn-1.0.0-alpha.9.tgz}
+    engines: {node: '>=24.14.0'}
+    hasBin: true
+    peerDependencies:
+      esbuild: '>=0.25.0'
+      flow-remove-types: '>=2.300.0'
+      metro-transform-plugins: '>=0.81.0'
+      oxc-parser: '>=0.152.0'
+    peerDependenciesMeta:
+      esbuild:
+        optional: true
+      flow-remove-types:
+        optional: true
+      metro-transform-plugins:
+        optional: true
+      oxc-parser:
+        optional: true
 
   '@puppeteer/browsers@3.3.2':
     resolution: {integrity: sha512-1rWoNCQQycUgZX0Wtn3yQBO58zxFaQa6DXMXLHZC4lNPpS5SJ1FDEzdl5iNf6d4TXERXdAl9j7aw1h8it8VqFA==, tarball: https://registry.npmjs.org/@puppeteer/browsers/-/browsers-3.3.2.tgz}
@@ -5375,6 +5398,11 @@ snapshots:
       fastq: 1.17.1
 
   '@pkgr/core@0.1.1': {}
+
+  '@preventive/rn@1.0.0-alpha.9(esbuild@0.27.3)(flow-remove-types@2.299.0)':
+    optionalDependencies:
+      esbuild: 0.27.3
+      flow-remove-types: 2.299.0
 
   '@puppeteer/browsers@3.3.2(yauzl@2.10.0)':
     dependencies:
