@@ -459,6 +459,7 @@ export const build = async (...files) => {
     querystring: resolveRequire('querystring-es3'),
     stream: resolveRequire('stream-browserify'),
     timers: resolveRequire('timers-browserify'),
+    'timers/promises': api('timers-promises.cjs'),
     tty: api('tty.cjs'),
     url: api('url.cjs'),
     util: api('util.cjs'),
