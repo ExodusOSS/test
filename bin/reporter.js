@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { inspect } from 'node:util'
-import { relative, resolve, normalize } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { spec as SpecReporter } from 'node:test/reporters'
 import { fileURLToPath } from 'node:url'
 import { color, haveColors, dim } from './color.js'
@@ -110,20 +110,51 @@ export default async function nodeTestReporterExodus(source) {
 
   const files = new Set()
   const failedFiles = new Set()
+  const expectedInbandFiles = process.env.EXODUS_TEST_INBAND
+    ? JSON.parse(process.env.EXODUS_TEST_INBAND)
+        .sort()
+        .map((f) => relative(cwd, resolve(f)))
+    : []
+  const completedInbandFiles = new Set()
+  let activeInbandFile
   const path = []
   let file
   const diagnostic = []
   const delayed = []
   const isTopLevelTest = ({ nesting, line, column, name, file }) =>
     nesting === 0 && line === 1 && column === 1 && file.endsWith(name) && resolve(name) === file // some events have data.file resolved, some not)
-  const processNewFile = (data) => {
-    const band = data.name?.startsWith?.(INBAND_PREFIX) && data.name.slice(INBAND_PREFIX.length)
-    const newFile = relative(cwd, band || data.entry || data.file || data.name) // some events have data.file resolved, some not
-    if (newFile === file || newFile === inbandFile) return
+  const isInbandWrapper = (data) =>
+    data.nesting === 0 && (data.name === inbandFileAbsolute || data.name === inbandFile)
+  const getCrashedInbandFile = () =>
+    activeInbandFile || expectedInbandFiles.find((f) => !completedInbandFiles.has(f))
+  const markInbandCompleted = (data) => {
+    if (data.nesting === 0 && data.name?.startsWith?.(INBAND_PREFIX)) {
+      const bandFile = relative(cwd, resolve(data.name.slice(INBAND_PREFIX.length)))
+      completedInbandFiles.add(bandFile)
+      if (activeInbandFile === bandFile) activeInbandFile = undefined
+    }
+  }
+
+  const switchFile = (newFile) => {
+    if (newFile === file) return
     if (file !== undefined) dump()
     file = newFile
     assert(files.has(file), 'Cound not determine file')
     head(file)
+  }
+
+  const processNewFile = (data) => {
+    const band = data.name?.startsWith?.(INBAND_PREFIX) && data.name.slice(INBAND_PREFIX.length)
+    const newFile = relative(cwd, band || data.entry || data.file || data.name) // some events have data.file resolved, some not
+    if (newFile === inbandFile) {
+      const crashedFile = isInbandWrapper(data) ? getCrashedInbandFile() : undefined
+      if (!crashedFile) return
+      files.add(crashedFile)
+      switchFile(crashedFile)
+      return
+    }
+
+    switchFile(newFile)
   }
 
   const pathstr = (p) => (p[0]?.startsWith(INBAND_PREFIX) ? p.slice(1) : p).join(' > ')
@@ -134,7 +165,9 @@ export default async function nodeTestReporterExodus(source) {
     switch (type) {
       case 'test:dequeue':
         if (data.nesting === 0 && data.name?.startsWith?.(INBAND_PREFIX)) {
-          files.add(normalize(data.name.slice(INBAND_PREFIX.length)))
+          const bandFile = relative(cwd, resolve(data.name.slice(INBAND_PREFIX.length)))
+          files.add(bandFile)
+          activeInbandFile = bandFile
         } else if (data.nesting === 0 && !Object.hasOwn(data, 'file')) {
           files.add(relative(cwd, data.name)) // old-style
         } else if (isTopLevelTest(data)) {
@@ -152,12 +185,22 @@ export default async function nodeTestReporterExodus(source) {
         const label = data.skip ? color('⏭ SKIP ', dim) : color('✔ PASS ', 'green')
         if (!pskip(path)) print(`${label}${pathstr(path)}${formatSuffix(data)}`)
         assert(path.pop() === data.name)
+        markInbandCompleted(data)
         break
-      case 'test:fail':
+      case 'test:fail': {
         if (!process.exitCode) process.exitCode = 1 // node:test might not set this on errors in describe()
-        if (!pskip(path)) print(`${color('✖ FAIL ', 'red')}${pathstr(path)}${formatSuffix(data)}`)
+        const inbandCrash = isInbandWrapper(data)
+        const crashedFile = inbandCrash ? getCrashedInbandFile() : undefined
+        if (crashedFile) {
+          files.add(crashedFile)
+          switchFile(crashedFile)
+        }
+
+        const failLabel = crashedFile || pathstr(path)
+        if (!pskip(path)) print(`${color('✖ FAIL ', 'red')}${failLabel}${formatSuffix(data)}`)
         if (path.length > 0) assert(path.pop() === data.name) // afterAll can generate failures too, with an empty path
-        if (!data.todo) failedFiles.add(file)
+        markInbandCompleted(data)
+        if (!data.todo && file !== undefined) failedFiles.add(file)
         if (!notPrintedError(data.details.error)) {
           const { body, loc } = extractError(data, relative(cwd, data.file || data.name)) // might be different from current file if in subimport
           if (!data.todo && CI && loc.line != null && loc.col != null) {
@@ -167,7 +210,22 @@ export default async function nodeTestReporterExodus(source) {
           }
         }
 
+        if (inbandCrash && expectedInbandFiles.length > 0) {
+          if (crashedFile) completedInbandFiles.add(crashedFile)
+          activeInbandFile = undefined
+          for (const notRunFile of expectedInbandFiles) {
+            if (completedInbandFiles.has(notRunFile)) continue
+            files.add(notRunFile)
+            switchFile(notRunFile)
+            failedFiles.add(notRunFile)
+            print(`${color('✖ FAIL ', 'red')}${notRunFile} (not run)`)
+            completedInbandFiles.add(notRunFile)
+          }
+        }
+
         break
+      }
+
       case 'test:watch:drained':
         assert(!groupCI, 'Can not mix --watch with CI grouping')
         console.log(color(`ℹ waiting for changes as we are in --watch mode`, 'blue'))
