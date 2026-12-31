@@ -87,15 +87,29 @@ class Context {
     return this.#mock
   }
 
-  async addHook(type, fn) {
+  async addHook(type, fn, { timeout } = {}) {
     if (!this.#hooks) this.#hooks = Object.create(null)
     if (!this.#hooks[type]) this.#hooks[type] = []
-    this.#hooks[type].push(fn)
+    this.#hooks[type].push({ fn, timeout })
   }
 
   async runHooks(type, context = this) {
-    if (!this.#hooks?.[type]) return
-    for (const hook of this.#hooks[type]) await runFunction(hook, context)
+    if (!this.#hooks?.[type]) return true
+    let passed = true
+    for (const { fn, timeout } of this.#hooks[type]) {
+      try {
+        await runWithTimeout(fn, context, timeout)
+      } catch (error) {
+        print('✖ FAIL', context.fullName, type, fn.name)
+        print(' ', error)
+        abstractProcess.exitCode = 1
+        // Stop setup on failure, but always give remaining teardown hooks a turn.
+        if (type === 'before' || type === 'beforeEach') return false
+        passed = false
+      }
+    }
+
+    return passed
   }
 
   diagnostic(message) {
@@ -120,6 +134,28 @@ async function runFunction(fn, context) {
   return new Promise((resolve, reject) => fn(context, (err) => (err ? reject(err) : resolve())))
 }
 
+async function runWithTimeout(fn, context, timeout) {
+  // Hooks registered without options have no deadline. Keep relying on the host
+  // on engine262 (slow parallel timers) and ladybird-js (no timers).
+  if (
+    timeout === undefined ||
+    timeout === Infinity ||
+    ['engine262', 'ladybird-js'].includes(process.env.EXODUS_TEST_PLATFORM)
+  ) {
+    return runFunction(fn, context)
+  }
+
+  let timer
+  const deadline = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout reached after ${timeout}ms`)), timeout)
+  })
+  try {
+    return await Promise.race([deadline, runFunction(fn, context)])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const runOnly = process.env.EXODUS_TEST_ONLY === '1'
 
 async function runContext(context) {
@@ -140,33 +176,27 @@ async function runContext(context) {
     const stack = [context]
     while (stack[0].parent) stack.unshift(stack[0].parent)
 
-    // TODO: try/catch for hooks?
-    for (const c of stack) await c.runHooks('beforeEach', context)
-    const guard = { id: null, failed: false }
-    const timeout = options.timeout || Number(process.env.EXODUS_TEST_TIMEOUT) || 5000
-    guard.promise = new Promise((resolve) => {
-      if (['engine262', 'ladybird-js'].includes(process.env.EXODUS_TEST_PLATFORM)) {
-        // parallel timeouts are slowing down everything on engine262
-        // so we let only the host timeout to catch us, not individual test timeout
-        // ladybird-js has no timers but has a maximium promise chain length, so it breaks
-        return
+    let hooksPassed = true
+    for (const c of stack) {
+      if (!(await c.runHooks('beforeEach', context))) {
+        hooksPassed = false
+        break
       }
+    }
 
-      guard.id = setTimeout(() => {
-        guard.failed = true
-        resolve()
-      }, timeout)
-    })
+    const timeout = options.timeout || Number(process.env.EXODUS_TEST_TIMEOUT) || 5000
     try {
-      await Promise.race([guard.promise, runFunction(fn, context)])
-      if (guard.failed) throw new Error('timeout reached')
+      if (hooksPassed) await runWithTimeout(fn, context, timeout)
     } catch (e) {
       error = e ?? 'Unknown error'
     }
 
-    clearTimeout(guard.id)
     stack.reverse()
-    for (const c of stack) await c.runHooks('afterEach', context)
+    for (const c of stack) {
+      if (!(await c.runHooks('afterEach', context))) hooksPassed = false
+    }
+
+    if (!hooksPassed && error === undefined) return
 
     const status = error === undefined ? '✔ PASS' : '✖ FAIL'
     print(status, context.fullName, ...(options.todo ? ['# TODO'] : []))
@@ -181,10 +211,11 @@ async function runContext(context) {
     }
 
     // if (context !== context.root) print(`▶ ${context.fullName}`)
-    // TODO: try/catch for hooks?
     // TODO: flatten recursion before running?
-    await context.runHooks('before')
-    for (const child of children) await runContext(child)
+    if (await context.runHooks('before')) {
+      for (const child of children) await runContext(child)
+    }
+
     await context.runHooks('after')
     // if (context !== context.root) print(`▶ ${context.fullName}`)
   }
@@ -485,10 +516,10 @@ class MockTracker {
 }
 
 const mock = new MockTracker()
-const beforeEach = (fn) => context.addHook('beforeEach', fn)
-const afterEach = (fn) => context.addHook('afterEach', fn)
-const before = (fn) => context.addHook('before', fn)
-const after = (fn) => context.addHook('after', fn)
+const beforeEach = (fn, options) => context.addHook('beforeEach', fn, options)
+const afterEach = (fn, options) => context.addHook('afterEach', fn, options)
+const before = (fn, options) => context.addHook('before', fn, options)
+const after = (fn, options) => context.addHook('after', fn, options)
 
 const isPromise = (x) => Boolean(x && x.then && x.catch && x.finally)
 const nodeVersion = '9999.99.99'
