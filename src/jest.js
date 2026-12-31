@@ -287,10 +287,13 @@ export const jest = {
 
 const wrapCallback = (fn) => (fn.length > 0 ? (t, c) => fn(c) : () => fn())
 
-export const beforeEach = (fn) => node.beforeEach(wrapCallback(fn))
-export const afterEach = (fn) => node.afterEach(wrapCallback(fn))
-export const beforeAll = (fn) => node.before(wrapCallback(fn))
-export const afterAll = (fn) => node.after(wrapCallback(fn))
+export const beforeEach = (fn, timeout = defaultTimeout) =>
+  node.beforeEach(wrapCallback(fn), { timeout })
+export const afterEach = (fn, timeout = defaultTimeout) =>
+  node.afterEach(wrapCallback(fn), { timeout })
+export const beforeAll = (fn, timeout = defaultTimeout) =>
+  node.before(wrapCallback(fn), { timeout })
+export const afterAll = (fn, timeout = defaultTimeout) => node.after(wrapCallback(fn), { timeout })
 
 export const should = (...args) => test(...args)
 should.runWhen = should.run = () => {} // micro-should compat
