@@ -285,15 +285,23 @@ export const jest = {
   ...(addStatefulApis ? jestTimers : {}),
 }
 
-const wrapCallback = (fn) => (fn.length > 0 ? (t, c) => fn(c) : () => fn())
+function registerHook(hook, fn, timeout) {
+  // Resolve the default at registration, just like testRaw.
+  const limit = timeout ?? defaultTimeout
+  if (typeof limit !== 'number') throw new TypeError('Hook timeout must be a number')
+  if (limit !== Infinity && !(limit >= 0 && limit <= 2 ** 31 - 1)) {
+    throw new RangeError('Hook timeout is out of range')
+  }
 
-export const beforeEach = (fn, timeout = defaultTimeout) =>
-  node.beforeEach(wrapCallback(fn), { timeout })
-export const afterEach = (fn, timeout = defaultTimeout) =>
-  node.afterEach(wrapCallback(fn), { timeout })
-export const beforeAll = (fn, timeout = defaultTimeout) =>
-  node.before(wrapCallback(fn), { timeout })
-export const afterAll = (fn, timeout = defaultTimeout) => node.after(wrapCallback(fn), { timeout })
+  const callback = fn.length > 0 ? (t, c) => fn(c) : () => fn()
+  Object.defineProperty(callback, 'name', { value: fn.name })
+  return hook(callback, { timeout: limit })
+}
+
+export const beforeEach = (fn, timeout) => registerHook(node.beforeEach, fn, timeout)
+export const afterEach = (fn, timeout) => registerHook(node.afterEach, fn, timeout)
+export const beforeAll = (fn, timeout) => registerHook(node.before, fn, timeout)
+export const afterAll = (fn, timeout) => registerHook(node.after, fn, timeout)
 
 export const should = (...args) => test(...args)
 should.runWhen = should.run = () => {} // micro-should compat

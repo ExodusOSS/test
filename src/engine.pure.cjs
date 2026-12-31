@@ -94,8 +94,22 @@ class Context {
   }
 
   async runHooks(type, context = this) {
-    if (!this.#hooks?.[type]) return
-    for (const { fn, timeout } of this.#hooks[type]) await runWithTimeout(fn, context, timeout)
+    if (!this.#hooks?.[type]) return true
+    let passed = true
+    for (const { fn, timeout } of this.#hooks[type]) {
+      try {
+        await runWithTimeout(fn, context, timeout)
+      } catch (error) {
+        print('✖ FAIL', context.fullName, type, fn.name)
+        print(' ', error)
+        abstractProcess.exitCode = 1
+        // Stop setup on failure, but always give remaining teardown hooks a turn.
+        if (type === 'before' || type === 'beforeEach') return false
+        passed = false
+      }
+    }
+
+    return passed
   }
 
   diagnostic(message) {
@@ -162,17 +176,27 @@ async function runContext(context) {
     const stack = [context]
     while (stack[0].parent) stack.unshift(stack[0].parent)
 
-    // TODO: try/catch for hooks?
-    for (const c of stack) await c.runHooks('beforeEach', context)
+    let hooksPassed = true
+    for (const c of stack) {
+      if (!(await c.runHooks('beforeEach', context))) {
+        hooksPassed = false
+        break
+      }
+    }
+
     const timeout = options.timeout || Number(process.env.EXODUS_TEST_TIMEOUT) || 5000
     try {
-      await runWithTimeout(fn, context, timeout)
+      if (hooksPassed) await runWithTimeout(fn, context, timeout)
     } catch (e) {
       error = e ?? 'Unknown error'
     }
 
     stack.reverse()
-    for (const c of stack) await c.runHooks('afterEach', context)
+    for (const c of stack) {
+      if (!(await c.runHooks('afterEach', context))) hooksPassed = false
+    }
+
+    if (!hooksPassed && error === undefined) return
 
     const status = error === undefined ? '✔ PASS' : '✖ FAIL'
     print(status, context.fullName, ...(options.todo ? ['# TODO'] : []))
@@ -187,10 +211,11 @@ async function runContext(context) {
     }
 
     // if (context !== context.root) print(`▶ ${context.fullName}`)
-    // TODO: try/catch for hooks?
     // TODO: flatten recursion before running?
-    await context.runHooks('before')
-    for (const child of children) await runContext(child)
+    if (await context.runHooks('before')) {
+      for (const child of children) await runContext(child)
+    }
+
     await context.runHooks('after')
     // if (context !== context.root) print(`▶ ${context.fullName}`)
   }
